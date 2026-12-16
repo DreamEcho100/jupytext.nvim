@@ -16,11 +16,16 @@ local write_to_ipynb = function(event, output_extension)
   jupytext_filename = vim.fn.resolve(vim.fn.expand(jupytext_filename))
 
   vim.cmd.write({ jupytext_filename, bang = true })
-  commands.run_jupytext_command(vim.fn.shellescape(jupytext_filename), {
-    ["--update"] = "",
+  local options = {
     ["--to"] = "ipynb",
     ["--output"] = vim.fn.shellescape(ipynb_filename),
-  })
+  }
+  -- --update merges into the existing notebook, which fails when that file is
+  -- empty (a brand-new notebook). Without it jupytext writes a fresh one.
+  if utils.has_content(ipynb_filename) then
+    options["--update"] = ""
+  end
+  commands.run_jupytext_command(vim.fn.shellescape(jupytext_filename), options)
   local buf = vim.api.nvim_get_current_buf()
   vim.api.nvim_set_option_value("modified", false, { buf = buf })
 
@@ -76,9 +81,11 @@ local read_from_ipynb = function(ipynb_filename)
   local jupytext_filename = utils.get_jupytext_file(ipynb_filename, output_extension)
   local jupytext_file_exists = vim.fn.filereadable(jupytext_filename) == 1
   -- filename is the notebook
-  local filename_exists = vim.fn.filereadable(ipynb_filename)
+  local filename_exists = vim.fn.filereadable(ipynb_filename) == 1
+  -- A 0-byte notebook has nothing to convert, and the jupytext CLI rejects it.
+  local ipynb_is_empty = filename_exists and not utils.has_content(ipynb_filename)
 
-  if filename_exists and not jupytext_file_exists then
+  if filename_exists and not ipynb_is_empty and not jupytext_file_exists then
     commands.run_jupytext_command(vim.fn.shellescape(ipynb_filename), {
       ["--to"] = to_extension_and_style,
       ["--output"] = vim.fn.shellescape(jupytext_filename),
@@ -86,8 +93,11 @@ local read_from_ipynb = function(ipynb_filename)
   end
 
   -- This is when the magic happens and we read the new file into the buffer
-  if vim.fn.filereadable(jupytext_filename) then
-    local jupytext_content = vim.fn.readfile(jupytext_filename)
+  if ipynb_is_empty or vim.fn.filereadable(jupytext_filename) == 1 then
+    local jupytext_content = {}
+    if not ipynb_is_empty or jupytext_file_exists then
+      jupytext_content = vim.fn.readfile(jupytext_filename)
+    end
 
     -- Need to add an extra line so that the undo dance that comes later on
     -- doesn't delete the first line of the actual input
